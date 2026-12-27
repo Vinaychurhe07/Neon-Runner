@@ -18,6 +18,7 @@ export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onModeChange: (mode: GameMode) => void;
   onRunEnd: (summary: RunSummary) => void;
+  onAdapterReady?: () => void;
 }
 
 export class NeonRunnerEngine {
@@ -54,6 +55,8 @@ export class NeonRunnerEngine {
   private touchStartY: number | null = null;
   private activeSessionPromise: Promise<void> | null = null;
   private prefetchedSession: { seed: number; sessionId: string } | null = null;
+  private adSuspended = false;
+  private runsSinceBreak = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -78,8 +81,16 @@ export class NeonRunnerEngine {
     this.handleResize();
     this.syncBodyState();
     this.emitHud(true);
-    this.adapter.init().catch(() => {});
-    this.prefetchRunSession();
+    this.adapter
+      .init()
+      .catch(() => {})
+      .finally(() => {
+        this.adapter.gameLoadingFinished();
+        this.callbacks.onAdapterReady?.();
+      });
+    if (this.adapter.supportsExternalLeaderboard()) {
+      this.prefetchRunSession();
+    }
 
     this.lastTimeMs = performance.now();
     this.rafId = requestAnimationFrame(this.frame);
@@ -110,7 +121,57 @@ export class NeonRunnerEngine {
     return nextMuted;
   }
 
+  getAdapterName(): PlatformAdapter['name'] {
+    return this.adapter.name;
+  }
+
+  supportsExternalLeaderboard(): boolean {
+    return this.adapter.supportsExternalLeaderboard();
+  }
+
+  supportsAds(): boolean {
+    return this.adapter.supportsAds();
+  }
+
+  hasClaimedReward(rewardKey: string): boolean {
+    return this.adapter.hasClaimedReward(rewardKey);
+  }
+
+  private setAdSuspended(active: boolean): void {
+    this.adSuspended = active;
+    this.heldKeys.clear();
+    this.jumpHeld = false;
+    this.lastTimeMs = performance.now();
+    this.accumulator = 0;
+    if (active) {
+      this.audio.suspendForAd();
+    } else {
+      this.audio.resumeFromAd();
+    }
+  }
+
+  async requestCommercialBreakOnRetry(): Promise<void> {
+    if (this.adSuspended) return;
+    if (this.adapter.supportsAds() && this.runsSinceBreak >= 3) {
+      this.runsSinceBreak = 0;
+      await this.adapter.commercialBreak({
+        onPause: () => this.setAdSuspended(true),
+        onResume: () => this.setAdSuspended(false),
+      });
+    }
+    this.startRun();
+  }
+
+  async requestRewardedBonus(rewardKey: string): Promise<boolean> {
+    if (this.adSuspended || !this.adapter.supportsAds()) return false;
+    return this.adapter.rewardedBreak(rewardKey, {
+      onPause: () => this.setAdSuspended(true),
+      onResume: () => this.setAdSuspended(false),
+    });
+  }
+
   private prefetchRunSession(): void {
+    if (!this.adapter.supportsExternalLeaderboard()) return;
     if (this.activeSessionPromise || this.prefetchedSession) return;
     this.activeSessionPromise = this.requestRunSession()
       .then((res) => {
@@ -149,6 +210,7 @@ export class NeonRunnerEngine {
   }
 
   startRun(): void {
+    if (this.adSuspended) return;
     this.audio.unlock();
     this.heldKeys.clear();
     this.jumpHeld = false;
@@ -159,7 +221,7 @@ export class NeonRunnerEngine {
     this.accumulator = 0;
 
     let initialSeed = this.randomSeed();
-    if (this.prefetchedSession) {
+    if (this.adapter.supportsExternalLeaderboard() && this.prefetchedSession) {
       initialSeed = this.prefetchedSession.seed;
       this.sessionId = this.prefetchedSession.sessionId;
       this.prefetchedSession = null;
@@ -174,7 +236,7 @@ export class NeonRunnerEngine {
     this.setMode('PLAYING');
     this.adapter.gameplayStart();
 
-    if (!this.sessionId && !this.activeSessionPromise) {
+    if (this.adapter.supportsExternalLeaderboard() && !this.sessionId && !this.activeSessionPromise) {
       this.activeSessionPromise = this.requestRunSession()
         .then((res) => {
           if (
@@ -206,7 +268,7 @@ export class NeonRunnerEngine {
   }
 
   resume(): void {
-    if (this.mode !== 'PAUSED') return;
+    if (this.mode !== 'PAUSED' || this.adSuspended) return;
     this.audio.unlock();
     this.lastTimeMs = performance.now();
     this.accumulator = 0;
@@ -216,6 +278,7 @@ export class NeonRunnerEngine {
   }
 
   returnToTitle(): void {
+    if (this.adSuspended) return;
     this.heldKeys.clear();
     this.jumpHeld = false;
     this.audio.stopMusic();
@@ -226,6 +289,7 @@ export class NeonRunnerEngine {
   }
 
   triggerAction(action: PlayerAction): void {
+    if (this.adSuspended) return;
     this.audio.unlock();
     if (this.mode !== 'PLAYING') return;
     if (action === 'jump') this.jumpHeld = true;
@@ -318,6 +382,8 @@ export class NeonRunnerEngine {
     this.heldKeys.add(code);
     if (!isFresh) return;
 
+    if (this.adSuspended) return;
+
     this.audio.unlock();
 
     if (this.mode === 'TITLE') {
@@ -329,7 +395,7 @@ export class NeonRunnerEngine {
 
     if (this.mode === 'GAMEOVER') {
       if (this.matchesBinding(code, kb.restart) || code === 'Enter' || code === 'Space') {
-        this.startRun();
+        void this.requestCommercialBreakOnRetry();
       }
       return;
     }
@@ -464,7 +530,6 @@ export class NeonRunnerEngine {
             this.audio.setDistrict(ev.district);
             this.audio.playDistrictChange();
             if (spec) this.renderer.showDistrictBanner(spec.name);
-            this.adapter.happyTime();
           }
           break;
         }
@@ -485,6 +550,11 @@ export class NeonRunnerEngine {
     const rawDt = Math.max(0, (nowMs - this.lastTimeMs) / 1000);
     this.lastTimeMs = nowMs;
     const clampedDt = Math.min(rawDt, PHYSICS.MAX_FRAME_DT);
+
+    if (this.adSuspended) {
+      this.rafId = requestAnimationFrame(this.frame);
+      return;
+    }
 
     if (this.noticeTimer > 0) {
       this.noticeTimer = Math.max(0, this.noticeTimer - clampedDt);
@@ -572,9 +642,16 @@ export class NeonRunnerEngine {
       newlyUnlockedAchievements: [],
       completedMissions: [],
     };
+    this.runsSinceBreak += 1;
+    this.adapter.gameplayStop();
+    if (isNewBest && this.sim.score >= 150) {
+      this.adapter.happyTime();
+    }
     this.setMode('GAMEOVER');
     this.callbacks.onRunEnd(summary);
-    this.prefetchRunSession();
+    if (this.adapter.supportsExternalLeaderboard()) {
+      this.prefetchRunSession();
+    }
   }
 
   private emitHud(force: boolean): void {

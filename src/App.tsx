@@ -6,6 +6,7 @@ import { PauseModal } from './components/PauseModal';
 import { PlayingHud } from './components/PlayingHud';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleOverlay } from './components/TitleOverlay';
+import { getBuildTarget } from './game/adapters';
 import { NeonRunnerEngine } from './game/engine';
 import { applyRunToProgress, purchaseOrEquipSkin } from './game/progression';
 import {
@@ -63,6 +64,14 @@ export default function App() {
   }));
   const [lastSummary, setLastSummary] = useState<RunSummary | null>(null);
   const [modal, setModal] = useState<SubModal>('none');
+  const [claimedRewardKeys, setClaimedRewardKeys] = useState<string[]>([]);
+  const [platformCaps, setPlatformCaps] = useState(() => {
+    const target = getBuildTarget();
+    return {
+      externalLeaderboard: target === 'web',
+      adsAvailable: false,
+    };
+  });
 
   // Keep latest progress in a ref so the mounted canvas engine callback never resets
   const progressRef = useRef(progress);
@@ -98,6 +107,12 @@ export default function App() {
             bestScore: next.bestScore,
             newlyUnlockedAchievements: unlockedAchievements,
             completedMissions,
+          });
+        },
+        onAdapterReady: () => {
+          setPlatformCaps({
+            externalLeaderboard: engine.supportsExternalLeaderboard(),
+            adsAvailable: engine.supportsAds(),
           });
         },
       }
@@ -147,6 +162,41 @@ export default function App() {
     engineRef.current?.triggerAction(action);
   }
 
+  function handleGrantBonusCoins(amount: number) {
+    const prev = progressRef.current;
+    const next: PlayerProgress = {
+      ...prev,
+      bankCoins: prev.bankCoins + amount,
+      totalCoins: prev.totalCoins + amount,
+    };
+    progressRef.current = next;
+    saveProgress(next);
+    setProgress(next);
+  }
+
+  function handleRetry() {
+    void engineRef.current?.requestCommercialBreakOnRetry();
+  }
+
+  async function handleWatchRewardedAd(rewardKey: string): Promise<boolean> {
+    if (!engineRef.current) return false;
+    if (claimedRewardKeys.includes(rewardKey) || engineRef.current.hasClaimedReward(rewardKey)) {
+      return false;
+    }
+    const earned = await engineRef.current.requestRewardedBonus(rewardKey);
+    if (earned) {
+      setClaimedRewardKeys((prev) => (prev.includes(rewardKey) ? prev : [...prev, rewardKey]));
+      handleGrantBonusCoins(25);
+    }
+    return earned;
+  }
+
+  const currentRewardKey = lastSummary ? `run_bonus_${lastSummary.seed}_${lastSummary.tickCount}` : '';
+  const currentRewardClaimed = currentRewardKey
+    ? claimedRewardKeys.includes(currentRewardKey) ||
+      Boolean(engineRef.current?.hasClaimedReward(currentRewardKey))
+    : false;
+
   return (
     <main className="relative w-full h-full overflow-hidden bg-[#0d1124]">
       {/* Isolated full-bleed canvas container */}
@@ -165,6 +215,7 @@ export default function App() {
           bestScore={progress.bestScore}
           keyBindings={settings.keyBindings}
           storageAvailable={storageAvailable}
+          supportsExternalLeaderboard={platformCaps.externalLeaderboard}
           onStart={() => engineRef.current?.startRun()}
           onOpenLeaderboard={() => setModal('leaderboard')}
           onOpenGarage={() => setModal('garage')}
@@ -201,8 +252,14 @@ export default function App() {
         <GameOverModal
           summary={lastSummary}
           initialNickname={settings.nickname}
+          supportsExternalLeaderboard={platformCaps.externalLeaderboard}
+          supportsAds={platformCaps.adsAvailable}
+          rewardClaimed={currentRewardClaimed}
           onSaveNickname={(nick) => updateSettings({ ...settings, nickname: nick })}
-          onRetry={() => engineRef.current?.startRun()}
+          onWatchRewardedAd={
+            platformCaps.adsAvailable ? () => handleWatchRewardedAd(currentRewardKey) : undefined
+          }
+          onRetry={handleRetry}
           onOpenLeaderboard={() => setModal('leaderboard')}
           onReturnTitle={() => engineRef.current?.returnToTitle()}
         />
@@ -226,7 +283,7 @@ export default function App() {
         />
       )}
 
-      {modal === 'leaderboard' && (
+      {platformCaps.externalLeaderboard && modal === 'leaderboard' && (
         <LeaderboardModal
           progress={progress}
           onClose={() => setModal('none')}

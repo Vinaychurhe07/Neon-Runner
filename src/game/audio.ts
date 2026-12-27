@@ -16,6 +16,7 @@ export class SynthAudio {
   private sfxVolume = 0.72;
   private musicVolume = 0.34;
   private muted = false;
+  private adSuspended = false;
 
   unlock(): void {
     if (typeof window === 'undefined') return;
@@ -29,7 +30,7 @@ export class SynthAudio {
       this.musicGain.connect(this.ctx.destination);
       this.applyVolumes();
     }
-    if (this.ctx.state === 'suspended') {
+    if (!this.adSuspended && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
   }
@@ -41,6 +42,22 @@ export class SynthAudio {
     this.applyVolumes();
   }
 
+  suspendForAd(): void {
+    this.adSuspended = true;
+    this.applyVolumes();
+    if (this.ctx && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  resumeFromAd(): void {
+    this.adSuspended = false;
+    this.applyVolumes();
+    if (this.ctx && !this.muted && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+  }
+
   setDistrict(district: DistrictId): void {
     this.district = district;
   }
@@ -48,8 +65,9 @@ export class SynthAudio {
   private applyVolumes(): void {
     if (!this.ctx || !this.sfxGain || !this.musicGain) return;
     const now = this.ctx.currentTime;
-    this.sfxGain.gain.setTargetAtTime(this.muted ? 0 : this.sfxVolume * 0.5, now, 0.02);
-    this.musicGain.gain.setTargetAtTime(this.muted ? 0 : this.musicVolume * 0.32, now, 0.04);
+    const silent = this.muted || this.adSuspended;
+    this.sfxGain.gain.setTargetAtTime(silent ? 0 : this.sfxVolume * 0.5, now, 0.02);
+    this.musicGain.gain.setTargetAtTime(silent ? 0 : this.musicVolume * 0.32, now, 0.04);
   }
 
   startMusic(): void {
@@ -70,7 +88,7 @@ export class SynthAudio {
     if (this.musicTimer !== null) window.clearInterval(this.musicTimer);
     // Subtle 118 BPM 8th-note synth pulse
     this.musicTimer = window.setInterval(() => {
-      if (!this.playingMusic || !this.ctx || !this.musicGain || this.muted) return;
+      if (!this.playingMusic || !this.ctx || !this.musicGain || this.muted || this.adSuspended) return;
       if (this.ctx.state !== 'running') return;
 
       const t = this.ctx.currentTime;
@@ -130,7 +148,7 @@ export class SynthAudio {
     gainPeak: number,
     jitter = 0.06
   ): void {
-    if (!this.ctx || !this.sfxGain || this.muted || this.ctx.state !== 'running') return;
+    if (!this.ctx || !this.sfxGain || this.muted || this.adSuspended || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const mult = 1 + (Math.random() * 2 - 1) * jitter;
     const osc = this.ctx.createOscillator();
@@ -148,7 +166,7 @@ export class SynthAudio {
   }
 
   private noiseBurst(duration: number, freq: number, gainPeak: number): void {
-    if (!this.ctx || !this.sfxGain || this.muted || this.ctx.state !== 'running') return;
+    if (!this.ctx || !this.sfxGain || this.muted || this.adSuspended || this.ctx.state !== 'running') return;
     const bufferSize = Math.floor(this.ctx.sampleRate * duration);
     const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);

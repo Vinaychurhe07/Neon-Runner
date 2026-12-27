@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
+    "build:web": "vite build --config vite.config.web.ts",
+    "build:crazygames": "vite build --config vite.config.crazygames.ts",
+    "build:poki": "vite build --config vite.config.poki.ts",
     "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { CrazyGamesAdapter, PokiAdapter, StandaloneAdapter } from './adapters';
 import { computeMinSafeGap, computeSingleJumpReach, generateNextPattern, getDistrictForMeters } from './patterns';
 import {
   applyRunToProgress,
@@ -232,4 +233,169 @@ test('progression awards dynamic 3-tier daily challenges, sweep bonus, achieveme
   assert.equal(buy.ok, true);
   assert.equal(buy.next.equippedSkin, 'amber');
   assert.equal(buy.next.bankCoins, state.bankCoins - 60);
+});
+
+test('platform adapters isolate external leaderboard access, handle SDK failures, and prevent duplicate rewards', async () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  try {
+    // Standalone web demo
+    const standalone = new StandaloneAdapter();
+    await standalone.init();
+    assert.equal(standalone.supportsExternalLeaderboard(), true);
+    assert.equal(standalone.supportsAds(), false);
+    assert.equal(
+      await standalone.rewardedBreak('r1', { onPause: () => {}, onResume: () => {} }),
+      false
+    );
+
+    // CrazyGames v3: failing init keeps game playable and hides ads
+    (globalThis as { window?: unknown }).window = {
+      CrazyGames: {
+        SDK: {
+          init: async () => {
+            throw new Error('Blocked');
+          },
+        },
+      },
+    };
+    const cgFail = new CrazyGamesAdapter();
+    await cgFail.init();
+    assert.equal(cgFail.supportsExternalLeaderboard(), false);
+    assert.equal(cgFail.supportsAds(), false);
+
+    // CrazyGames v3: working SDK, idempotent lifecycle, midgame pause/resume, single-claim reward
+    let cgStarts = 0;
+    let cgStops = 0;
+    let cgHappy = 0;
+    let adOutcome: 'finish' | 'error' = 'finish';
+    (globalThis as { window?: unknown }).window = {
+      CrazyGames: {
+        SDK: {
+          init: async () => {},
+          game: {
+            gameplayStart: () => {
+              cgStarts += 1;
+            },
+            gameplayStop: () => {
+              cgStops += 1;
+            },
+            happytime: () => {
+              cgHappy += 1;
+            },
+          },
+          ad: {
+            requestAd: (
+              _type: 'midgame' | 'rewarded',
+              cb: { adStarted?: () => void; adFinished?: () => void; adError?: (e: unknown) => void }
+            ) => {
+              cb.adStarted?.();
+              if (adOutcome === 'finish') cb.adFinished?.();
+              else cb.adError?.('adblock');
+            },
+          },
+        },
+      },
+    };
+    const cg = new CrazyGamesAdapter();
+    await cg.init();
+    assert.equal(cg.supportsExternalLeaderboard(), false);
+    assert.equal(cg.supportsAds(), true);
+    cg.gameplayStart();
+    cg.gameplayStart();
+    assert.equal(cgStarts, 1);
+    cg.gameplayStop();
+    cg.gameplayStop();
+    assert.equal(cgStops, 1);
+    cg.happyTime();
+    assert.equal(cgHappy, 1);
+
+    let cgPaused = 0;
+    let cgResumed = 0;
+    adOutcome = 'error';
+    await cg.commercialBreak({ onPause: () => (cgPaused += 1), onResume: () => (cgResumed += 1) });
+    assert.ok(cgPaused >= 1 && cgResumed === 1);
+
+    const errReward = await cg.rewardedBreak('bonus_1', {
+      onPause: () => {},
+      onResume: () => {},
+    });
+    assert.equal(errReward, false);
+    assert.equal(cg.hasClaimedReward('bonus_1'), false);
+
+    adOutcome = 'finish';
+    const firstClaim = await cg.rewardedBreak('bonus_1', {
+      onPause: () => {},
+      onResume: () => {},
+    });
+    const dupClaim = await cg.rewardedBreak('bonus_1', {
+      onPause: () => {},
+      onResume: () => {},
+    });
+    assert.equal(firstClaim, true);
+    assert.equal(dupClaim, false);
+    assert.equal(cg.hasClaimedReward('bonus_1'), true);
+
+    // Poki v2: gameLoadingFinished once, idempotent start/stop, commercialBreak & single-claim rewardedBreak
+    let pokiLoaded = 0;
+    let pokiStarts = 0;
+    let pokiStops = 0;
+    let pokiRewardResult = true;
+    (globalThis as { window?: unknown }).window = {
+      PokiSDK: {
+        init: async () => {},
+        gameLoadingFinished: () => {
+          pokiLoaded += 1;
+        },
+        gameplayStart: () => {
+          pokiStarts += 1;
+        },
+        gameplayStop: () => {
+          pokiStops += 1;
+        },
+        commercialBreak: async (onStart?: () => void) => {
+          onStart?.();
+          throw new Error('ad failed');
+        },
+        rewardedBreak: async (onStart?: () => void) => {
+          onStart?.();
+          return pokiRewardResult;
+        },
+      },
+    };
+    const poki = new PokiAdapter();
+    await poki.init();
+    assert.equal(poki.supportsExternalLeaderboard(), false);
+    assert.equal(poki.supportsAds(), true);
+    poki.gameLoadingFinished();
+    poki.gameLoadingFinished();
+    assert.equal(pokiLoaded, 1);
+    poki.gameplayStart();
+    poki.gameplayStart();
+    assert.equal(pokiStarts, 1);
+    poki.gameplayStop();
+    poki.gameplayStop();
+    assert.equal(pokiStops, 1);
+
+    let pokiPaused = 0;
+    let pokiResumed = 0;
+    await poki.commercialBreak({ onPause: () => (pokiPaused += 1), onResume: () => (pokiResumed += 1) });
+    assert.ok(pokiPaused >= 1 && pokiResumed === 1);
+
+    pokiRewardResult = false;
+    assert.equal(
+      await poki.rewardedBreak('poki_bonus_1', { onPause: () => {}, onResume: () => {} }),
+      false
+    );
+    pokiRewardResult = true;
+    assert.equal(
+      await poki.rewardedBreak('poki_bonus_1', { onPause: () => {}, onResume: () => {} }),
+      true
+    );
+    assert.equal(
+      await poki.rewardedBreak('poki_bonus_1', { onPause: () => {}, onResume: () => {} }),
+      false
+    );
+  } finally {
+    (globalThis as { window?: unknown }).window = prevWindow;
+  }
 });

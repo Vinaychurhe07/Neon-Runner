@@ -15,6 +15,7 @@ interface TitleOverlayProps {
   bestScore: number;
   keyBindings: KeyBindings;
   storageAvailable: boolean;
+  supportsExternalLeaderboard: boolean;
   onStart: () => void;
   onOpenLeaderboard: () => void;
   onOpenGarage: () => void;
@@ -25,6 +26,7 @@ export function TitleOverlay({
   bestScore,
   keyBindings,
   storageAvailable,
+  supportsExternalLeaderboard,
   onStart,
   onOpenLeaderboard,
   onOpenGarage,
@@ -56,15 +58,17 @@ export function TitleOverlay({
             Play
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenLeaderboard}
-            aria-label="Rankings"
-            className="inline-flex items-center gap-2 px-4 py-3 rounded-lg bg-[#121933]/85 hover:bg-[#1b2447] text-[#f4f1ea] border border-[#c4d4f5]/20 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Trophy className="w-4 h-4 text-[#ffd059]" />
-            Rankings
-          </button>
+          {supportsExternalLeaderboard && (
+            <button
+              type="button"
+              onClick={onOpenLeaderboard}
+              aria-label="Rankings"
+              className="inline-flex items-center gap-2 px-4 py-3 rounded-lg bg-[#121933]/85 hover:bg-[#1b2447] text-[#f4f1ea] border border-[#c4d4f5]/20 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Trophy className="w-4 h-4 text-[#ffd059]" />
+              Rankings
+            </button>
+          )}
 
           <button
             type="button"
@@ -93,14 +97,16 @@ export function TitleOverlay({
         )}
       </div>
 
-      {/* Flat borderless control hint line in bottom safe margin */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-[#e6eeff]/90 hud-text-shadow">
+      {/* Flat borderless control hint & developer credit line in bottom safe margin */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs sm:text-sm text-[#e6eeff]/90 hud-text-shadow">
         <p className="font-medium tracking-wide">
           {shortKey(keyBindings.jump[0])} Jump (×2) · {shortKey(keyBindings.slide[0])} Slide ·{' '}
           {shortKey(keyBindings.dash[0])} Dash · {shortKey(keyBindings.shield[0])} Shield ·{' '}
           {shortKey(keyBindings.pause[0])} Pause
         </p>
-        <p className="text-[#c5d3f2]/80 hidden sm:block">Swipe up/down or use touch controls on mobile</p>
+        <p className="text-[#c5d3f2]/85 font-medium tracking-wide whitespace-nowrap">
+          Game developer · Vinay Churhe
+        </p>
       </div>
     </div>
   );
