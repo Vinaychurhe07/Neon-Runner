@@ -1,0 +1,125 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Barlow Condensed", system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #0d1124;
+    color: #f4f1ea;
+    font-family: var(--font-sans);
+    touch-action: manipulation;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #2ee6d6;
+    outline-offset: 2px;
+  }
+}
+
+.hud-text-shadow {
+  text-shadow: 0 2px 6px rgba(6, 9, 20, 0.92), 0 0 1px rgba(6, 9, 20, 0.95);
+}
+
+.hud-stroke-title {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px rgba(9, 12, 26, 0.9);
+  text-shadow: 0 3px 10px rgba(6, 9, 20, 0.72);
+}
+
+.panel-surface {
+  background-color: rgba(14, 19, 38, 0.94);
+  border: 1px solid rgba(196, 212, 245, 0.16);
+  box-shadow: 0 24px 64px rgba(4, 6, 16, 0.65);
+}
+
+.range-slider {
+  accent-color: #2ee6d6;
+}
+
+@keyframes nrCheckPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.45) rotate(-14deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.14) rotate(3deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes nrCheckGlow {
+  0%,
+  100% {
+    opacity: 0.48;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.92;
+    transform: scale(1.22);
+  }
+}
+
+@keyframes nrBarSheen {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.daily-progress-fill {
+  transform-origin: left center;
+  transition: transform 680ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+.daily-progress-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.42) 50%,
+    transparent 100%
+  );
+  animation: nrBarSheen 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+.daily-check-pop {
+  animation: nrCheckPop 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.daily-check-glow {
+  background: radial-gradient(circle, rgba(46, 230, 214, 0.58) 0%, rgba(46, 230, 214, 0) 70%);
+  animation: nrCheckGlow 2.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .daily-progress-fill {
+    transition-duration: 0ms;
+  }
+  .daily-progress-sheen,
+  .daily-check-pop,
+  .daily-check-glow {
+    animation: none;
+  }
+}

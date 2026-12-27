@@ -1,0 +1,6 @@
+{
+  "name": "Neon Runner",
+  "description": "A skill-based 2D HTML5 Canvas endless runner with district transitions, fixed-step physics, procedural Web Audio synth, progression, and replay-validated online leaderboards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
